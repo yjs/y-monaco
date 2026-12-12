@@ -117,6 +117,93 @@ export const testMonacoManyYEdits = tc => {
   t.assert(s1.model.getValue() === 'a1b3cde')
 }
 
+/**
+ * Monaco's default line ending depends on the operating system.
+ *
+ * @param {Y.Doc} y
+ * @param {monaco.editor.EndOfLineSequence} defaultEOL
+ * @return {EditorSetup}
+ */
+const createMonacoEditorWithEOL = (y, defaultEOL) => {
+  const model = monaco.editor.createModel('')
+  model.setEOL(defaultEOL)
+  const type = y.getText('monaco')
+  return { model, type, binding: new MonacoBinding(type, model) }
+}
+
+const createMixedEOLSetup = () => {
+  const doc = new Y.Doc()
+  return {
+    windows: createMonacoEditorWithEOL(doc, monaco.editor.EndOfLineSequence.CRLF),
+    linux: createMonacoEditorWithEOL(doc, monaco.editor.EndOfLineSequence.LF)
+  }
+}
+
+/**
+ * @param {EditorSetup} setup
+ * @param {number} line
+ * @param {number} column
+ * @param {string} text
+ */
+const insertAt = (setup, line, column, text) =>
+  setup.model.pushEditOperations([], [{ range: new monaco.Range(line, column, line, column), text }], () => null)
+
+/**
+ * @param {Array<EditorSetup>} setups
+ * @param {Array<string>} lines
+ */
+const checkLines = (setups, lines) => setups.forEach(({ model, type }) => {
+  t.compare(model.getLinesContent(), lines)
+  t.compare(model.getValue(), type.toString())
+})
+
+/**
+ * @param {t.TestCase} tc
+ */
+export const testMonacoMixedEOL = tc => {
+  const { windows, linux } = createMixedEOLSetup()
+  insertAt(windows, 1, 1, 'a\nb\nc')
+  insertAt(linux, 3, 2, 'L')
+  insertAt(windows, 2, 2, 'W')
+  insertAt(linux, 1, 2, '\n')
+  checkLines([windows, linux], ['a', '', 'bW', 'cL'])
+}
+
+/**
+ * Documents created on Windows by earlier versions contain CRLF.
+ *
+ * @param {t.TestCase} tc
+ */
+export const testMonacoExistingCRLF = tc => {
+  const { windows, linux } = createMixedEOLSetup()
+  const doc = windows.binding.doc
+  // the content arrives after binding, as it does with most providers
+  const saved = new Y.Doc()
+  saved.getText('monaco').insert(0, 'a\r\nb\r\nc')
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(saved))
+  const late = createMonacoEditorWithEOL(doc, monaco.editor.EndOfLineSequence.LF)
+  insertAt(linux, 3, 2, 'L')
+  insertAt(windows, 2, 2, 'W')
+  insertAt(late, 1, 2, '\n')
+  checkLines([windows, linux, late], ['a', '', 'bW', 'cL'])
+}
+
+/**
+ * setValue makes Monaco choose the line ending again.
+ *
+ * @param {t.TestCase} tc
+ */
+export const testMonacoEOLAfterSetValue = tc => {
+  const { windows, linux } = createMixedEOLSetup()
+  insertAt(linux, 1, 1, 'a\nb')
+  windows.model.setValue('a\r\nb\r\nc')
+  insertAt(linux, 3, 2, 'L')
+  checkLines([windows, linux], ['a', 'b', 'cL'])
+  linux.model.setValue('d\ne\nf')
+  insertAt(windows, 3, 2, 'W')
+  checkLines([windows, linux], ['d', 'e', 'fW'])
+}
+
 let charCounter = 0
 const monacoChanges = [
   /**
@@ -178,6 +265,18 @@ const checkResult = result => {
     const v2 = setup2.model.getValue()
     t.assert(v1 === v2)
   }
+}
+
+/**
+ * @param {t.TestCase} tc
+ */
+export const testRepeatGenerateMixedEOLChanges40 = tc => {
+  let clients = 0
+  const { EndOfLineSequence } = monaco.editor
+  const result = applyRandomTests(tc, monacoChanges, 40, y =>
+    createMonacoEditorWithEOL(y, clients++ % 2 === 0 ? EndOfLineSequence.CRLF : EndOfLineSequence.LF))
+  checkResult(result)
+  result.testObjects.forEach(({ model, type }) => t.compare(model.getValue(), type.toString()))
 }
 
 /**
