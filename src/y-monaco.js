@@ -4,6 +4,21 @@ import * as error from 'lib0/error'
 import { createMutex } from 'lib0/mutex'
 import { Awareness } from 'y-protocols/awareness' // eslint-disable-line
 
+/**
+ * Positions are exchanged as offsets, so all clients must use the same line ending. Monaco's
+ * default depends on the operating system. Use the line ending of the shared text instead.
+ *
+ * @param {monaco.editor.ITextModel} monacoModel
+ * @param {string} text
+ */
+const adoptLineEnding = (monacoModel, text) => {
+  const lineBreak = text.match(/\r?\n/)
+  if (lineBreak !== null) {
+    const { CRLF, LF } = monaco.editor.EndOfLineSequence
+    monacoModel.setEOL(lineBreak[0] === '\r\n' ? CRLF : LF)
+  }
+}
+
 class RelativeSelection {
   /**
    * @param {Y.RelativePosition} start
@@ -139,9 +154,10 @@ export class MonacoBinding {
           if (op.retain !== undefined) {
             index += op.retain
           } else if (op.insert !== undefined) {
+            const insert = /** @type {string} */ (op.insert)
+            adoptLineEnding(monacoModel, insert)
             const pos = monacoModel.getPositionAt(index)
             const range = new monaco.Selection(pos.lineNumber, pos.column, pos.lineNumber, pos.column)
-            const insert = /** @type {string} */ (op.insert)
             monacoModel.applyEdits([{ range, text: insert }])
             index += insert.length
           } else if (op.delete !== undefined) {
@@ -168,6 +184,8 @@ export class MonacoBinding {
       if (monacoModel.getValue() !== ytextValue) {
         monacoModel.setValue(ytextValue)
       }
+      monacoModel.setEOL(monaco.editor.EndOfLineSequence.LF)
+      adoptLineEnding(monacoModel, ytextValue)
     }
     this._monacoChangeHandler = monacoModel.onDidChangeContent(event => {
       // apply changes from right to left
